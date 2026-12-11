@@ -372,16 +372,54 @@ if command -v fail2ban-client >/dev/null 2>&1; then
     fi
 fi
 
-# 防火墙
-FW_FLAG="-"; FW_TXT="未知"
+# 防火墙 (ufw / nftables / iptables；nftables 需区分 fail2ban 封禁链与其它规则)
+FW_FLAG="-"; FW_TXT="未知"; FW_PARTS=""; FW_SEEN=0
 if command -v ufw >/dev/null 2>&1; then
     case "$(ufw status 2>/dev/null | head -1)" in
-        *active*)   FW_FLAG="ON";  FW_TXT="ufw开启" ;;
-        *inactive*) FW_FLAG="OFF"; FW_TXT="ufw关闭" ;;
+        *"Status: inactive"*) FW_SEEN=1; FW_PARTS="ufw关闭" ;;
+        *"Status: active"*)   FW_SEEN=1; FW_FLAG="ON"; FW_PARTS="ufw开启" ;;
     esac
-elif command -v iptables >/dev/null 2>&1; then
-    IPT_N=$(iptables -S 2>/dev/null | wc -l)
-    if [ "$IPT_N" -le 3 ]; then FW_FLAG="OFF"; FW_TXT="iptables近乎空规则"; else FW_FLAG="ON"; FW_TXT="iptables规则${IPT_N}条"; fi
+fi
+if command -v nft >/dev/null 2>&1; then
+    NFT_RULESET=$(nft list ruleset 2>/dev/null); NFT_RC=$?
+    if [ "$NFT_RC" -eq 0 ]; then
+        FW_SEEN=1
+        if [ -n "$NFT_RULESET" ]; then
+            NFT_CHAINS=$(printf '%s\n' "$NFT_RULESET" | grep -c '^[[:space:]]*chain ')
+            if printf '%s\n' "$NFT_RULESET" | grep -q 'f2b-chain\|addr-set-'; then
+                if [ "$NFT_CHAINS" -le 1 ]; then
+                    NFT_TXT="nftables fail2ban封禁链"
+                else
+                    NFT_TXT="nftables链${NFT_CHAINS}条(含fail2ban)"
+                fi
+            else
+                NFT_TXT="nftables链${NFT_CHAINS}条"
+            fi
+            FW_FLAG="ON"
+            [ -n "$FW_PARTS" ] && FW_PARTS="${FW_PARTS}+"
+            FW_PARTS="${FW_PARTS}${NFT_TXT}"
+        elif [ -z "$FW_PARTS" ]; then
+            FW_PARTS="nftables空规则"
+        fi
+    fi
+fi
+if [ "$FW_FLAG" != "ON" ] && command -v iptables >/dev/null 2>&1; then
+    IPT_RULES=$(iptables -S 2>/dev/null); IPT_RC=$?
+    if [ "$IPT_RC" -eq 0 ]; then
+        FW_SEEN=1
+        IPT_N=$(printf '%s\n' "$IPT_RULES" | grep -c .)
+        if [ "$IPT_N" -gt 3 ]; then
+            FW_FLAG="ON"
+            [ -n "$FW_PARTS" ] && FW_PARTS="${FW_PARTS}+"
+            FW_PARTS="${FW_PARTS}iptables规则${IPT_N}条"
+        elif [ -z "$FW_PARTS" ]; then
+            FW_PARTS="iptables近乎空规则"
+        fi
+    fi
+fi
+if [ -n "$FW_PARTS" ]; then
+    FW_TXT="$FW_PARTS"
+    [ "$FW_FLAG" != "ON" ] && [ "$FW_SEEN" -eq 1 ] && FW_FLAG="OFF"
 fi
 
 # UID 0 账户 (正常只有 root)
