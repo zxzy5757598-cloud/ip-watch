@@ -38,6 +38,7 @@
 #   发"查 机器名"→只回被点名的那台。
 # ==========================================================================
 set -u
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
 
 STATE_FILE="${STATE_FILE:-/var/lib/ip-watch/state.txt}"
 REPORT=0
@@ -315,11 +316,14 @@ fi
 # --- 3.8 SSH 安全 (24h 失败登录 Top10 展示；新 IP 成功登录 / 爆破激增才告警) ---
 SEC_LINE=""; SEC_FLAG="-"
 SEEN_SSH_FILE="/var/lib/ip-watch/seen_ssh_ips.txt"
-SSHJ=""
+SSHJ=""; SSH_READABLE=0
 if command -v journalctl >/dev/null 2>&1; then
-    SSHJ=$(journalctl -u ssh --since "24 hours ago" --no-pager 2>/dev/null | grep -iE "sshd.*(failed|accepted)")
+    SSH_RAW=$(journalctl -u ssh --since "24 hours ago" --no-pager 2>/dev/null); SSH_RC=$?
+    [ "$SSH_RC" -eq 0 ] && SSH_READABLE=1
+    SSHJ=$(printf '%s' "$SSH_RAW" | grep -iE "sshd.*(failed|accepted)")
 fi
 if [ -z "$SSHJ" ] && [ -f /var/log/auth.log ]; then
+    SSH_READABLE=1
     SSHJ=$(grep -ihE "sshd.*(failed|accepted)" /var/log/auth.log 2>/dev/null | tail -3000)
 fi
 if [ -n "$SSHJ" ]; then
@@ -341,6 +345,9 @@ if [ -n "$SSHJ" ]; then
     SEC_LINE="🔐 SSH(24h) 失败${FAIL_TOTAL}次${FAIL_TOP:+ Top:${FAIL_TOP}} | 成功${OK_TOTAL}次${OK_IPS:+ 来自:${OK_IPS}}"
     [ -n "$NEW_IPS" ] && SEC_LINE="${SEC_LINE} ⚠️新IP登录:${NEW_IPS}"
     [ "$SEC_FLAG" != "OK" ] && [ -z "$NEW_IPS" ] && [ "$FAIL_TOTAL" -gt 500 ] && SEC_LINE="${SEC_LINE} ⚠️爆破激增"
+elif [ "$SSH_READABLE" = "1" ]; then
+    SEC_FLAG="OK"
+    SEC_LINE="🔐 SSH(24h) 失败0次 | 成功0次"
 else
     SEC_LINE="🔐 SSH：无数据 (sshd 日志不可读)"
 fi
